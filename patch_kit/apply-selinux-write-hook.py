@@ -228,7 +228,7 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
 
     # 7) 修 SukiSU builtin 的音量键「安全模式」：原生实现从开机到关机一直计数，
     #    日常调音量累计 3 次就会置 safe_mode_flag → 管理器显示安全模式、模块被跳过。
-    #    改成「只在开机头 20 秒内计数」，既保留救援通道，又不可能误触。
+    #    改成「只在开机头 5 秒内计数」，既保留救援通道，又不可能误触。
     ki = kdir / "kernel_includes.h"
     if ki.is_file():
         it = read(ki)
@@ -247,8 +247,8 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
         a = "#define VOLUME_PRESS_THRESHOLD_COUNT 3\n"
         if "KSU_SAFE_MODE_WINDOW_SEC" not in kt:
             must(a in kt, "VOLUME_PRESS_THRESHOLD_COUNT anchor missing")
-            kt = kt.replace(a, a + "/* patched: 只在开机头 20 秒内响应音量键, 日常调音量永不触发 */\n"
-                                   "#define KSU_SAFE_MODE_WINDOW_SEC 20\n", 1)
+            kt = kt.replace(a, a + "/* patched: 只在开机头 5 秒内响应音量键, 日常调音量永不触发 */\n"
+                                   "#define KSU_SAFE_MODE_WINDOW_SEC 5\n", 1)
             print("[write-hook] patched: safe-mode window macro")
 
         # 7b) 事件处理里加时间闸门
