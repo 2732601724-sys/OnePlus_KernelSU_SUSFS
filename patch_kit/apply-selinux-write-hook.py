@@ -226,43 +226,44 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
         print("[write-hook] patched: unity build include for patch_memory.c")
 
 
-    # 7) 拆掉音量键「安全模式」探测（SukiSU builtin 的设计缺陷）：
-    #    vol_detector 从开机一路挂到关机，普通调音量累计 3 次就置 safe_mode_flag
-    #    → 管理器刷新状态后永久显示「安全模式」，模块全部被跳过。
+    # 7) 修 SukiSU builtin 的音量键「安全模式」：原生实现从开机到关机一直计数，
+    #    日常调音量累计 3 次就会置 safe_mode_flag → 管理器显示安全模式、模块被跳过。
+    #    改成「只在开机头 20 秒内计数」，既保留救援通道，又不可能误触。
+    ki = kdir / "kernel_includes.h"
+    if ki.is_file():
+        it = read(ki)
+        if "linux/ktime.h" not in it:
+            a = "#include <linux/kobject.h>\n"
+            must(a in it, "kobject.h include anchor missing")
+            it = it.replace(a, a + "#include <linux/ktime.h>\n", 1)
+            write(ki, it)
+            print("[write-hook] patched: ktime include")
+
     ks = kdir / "runtime/ksud.c"
     if ks.is_file():
         kt = read(ks)
 
-        # 7a) 不再注册 input handler —— 任何音量键都不会被计数
-        old_init = """static int vol_detector_init()
-{
-    int ret;
+        # 7a) 加窗口宏
+        a = "#define VOLUME_PRESS_THRESHOLD_COUNT 3\n"
+        if "KSU_SAFE_MODE_WINDOW_SEC" not in kt:
+            must(a in kt, "VOLUME_PRESS_THRESHOLD_COUNT anchor missing")
+            kt = kt.replace(a, a + "/* patched: 只在开机头 20 秒内响应音量键, 日常调音量永不触发 */\n"
+                                   "#define KSU_SAFE_MODE_WINDOW_SEC 20\n", 1)
+            print("[write-hook] patched: safe-mode window macro")
 
-    pr_info("vol_detector: init\\n");
-    ret = input_register_handler(&vol_detector_handler);
-    if (ret) {
-        pr_err("vol_detector: register failed: %d\\n", ret);
-        return ret;
-    }
+        # 7b) 事件处理里加时间闸门
+        a = """    if (type != EV_KEY)
+        return;
+"""
+        if "ktime_get_boottime_seconds() > KSU_SAFE_MODE_WINDOW_SEC" not in kt:
+            must(a in kt, "vol_detector_event type gate anchor missing")
+            kt = kt.replace(a, a + """
+    if (ktime_get_boottime_seconds() > KSU_SAFE_MODE_WINDOW_SEC)
+        return;
+""", 1)
+            print("[write-hook] patched: vol_detector boot window gate")
 
-    vol_detector_registered = true;
-    return 0;
-}"""
-        new_init = """static int vol_detector_init()
-{
-    /* patched: 不注册音量键探测, 调音量不会触发安全模式 */
-    pr_info("vol_detector: disabled by patch\\n");
-    return 0;
-}"""
-        if old_init in kt:
-            kt = kt.replace(old_init, new_init, 1)
-            print("[write-hook] patched: vol_detector not registered")
-        elif "disabled by patch" in kt:
-            print("[write-hook] skip: vol_detector already disabled")
-        else:
-            print("[write-hook] WARN: vol_detector_init shape changed, skipped")
-
-        # 7b) ksu_is_safe_mode() 恒定 false（带缓存）
+        # 7c) ksu_is_safe_mode 改为实时读 + 窗口过期后收钩子（不再缓存 true）
         old_sm = """    static bool already_checked = false;
     if (already_checked)
         return true;
@@ -276,38 +277,23 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
     pr_info("volume keys pressed max times, safe mode detected!\\n");
     already_checked = true;
     return true;"""
-        cur_sm = """    static bool already_checked = false;
-    static bool checked_result = false;
-    if (already_checked)
-        return checked_result;
+        new_sm = """    /* patched: 实时读 flag, 窗口过后收钩子, 不再出现"刷新一次就永久安全模式" */
+    static bool warned = false;
 
-    // stop hook first!
-    stop_input_hook();
+    if (ktime_get_boottime_seconds() > KSU_SAFE_MODE_WINDOW_SEC)
+        stop_input_hook();
 
-    checked_result = safe_mode_flag;
-    already_checked = true;
+    if (safe_mode_flag && !warned) {
+        warned = true;
+        pr_info("safe mode active (volume key pressed during boot)\\n");
+    }
 
-    if (checked_result)
-        pr_info("volume keys pressed max times, safe mode detected!\\n");
-
-    return checked_result;"""
-        new_sm = """    /* patched: 安全模式恒定 false, 不依赖音量键 */
-    static bool already_checked = false;
-    if (already_checked)
-        return false;
-
-    // stop hook first!
-    stop_input_hook();
-    already_checked = true;
-    return false;"""
+    return safe_mode_flag;"""
         if old_sm in kt:
             kt = kt.replace(old_sm, new_sm, 1)
-            print("[write-hook] patched: ksu_is_safe_mode always false")
-        elif cur_sm in kt:
-            kt = kt.replace(cur_sm, new_sm, 1)
-            print("[write-hook] patched: ksu_is_safe_mode always false (from cache fix)")
-        elif "安全模式恒定 false" in kt:
-            print("[write-hook] skip: ksu_is_safe_mode already forced false")
+            print("[write-hook] patched: ksu_is_safe_mode live read")
+        elif "safe mode active (volume key during boot)" in kt:
+            print("[write-hook] skip: ksu_is_safe_mode already patched")
         else:
             print("[write-hook] WARN: ksu_is_safe_mode shape changed, skipped")
 
