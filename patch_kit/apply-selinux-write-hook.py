@@ -226,12 +226,43 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
         print("[write-hook] patched: unity build include for patch_memory.c")
 
 
-    # 7) 修 SukiSU builtin 的 ksu_is_safe_mode() 缓存 bug：
-    #    原来 already_checked 之后直接 return true，导致开机一段时间后
-    #    管理器一刷新状态就永久变成「安全模式」。
+    # 7) 拆掉音量键「安全模式」探测（SukiSU builtin 的设计缺陷）：
+    #    vol_detector 从开机一路挂到关机，普通调音量累计 3 次就置 safe_mode_flag
+    #    → 管理器刷新状态后永久显示「安全模式」，模块全部被跳过。
     ks = kdir / "runtime/ksud.c"
     if ks.is_file():
         kt = read(ks)
+
+        # 7a) 不再注册 input handler —— 任何音量键都不会被计数
+        old_init = """static int vol_detector_init()
+{
+    int ret;
+
+    pr_info("vol_detector: init\\n");
+    ret = input_register_handler(&vol_detector_handler);
+    if (ret) {
+        pr_err("vol_detector: register failed: %d\\n", ret);
+        return ret;
+    }
+
+    vol_detector_registered = true;
+    return 0;
+}"""
+        new_init = """static int vol_detector_init()
+{
+    /* patched: 不注册音量键探测, 调音量不会触发安全模式 */
+    pr_info("vol_detector: disabled by patch\\n");
+    return 0;
+}"""
+        if old_init in kt:
+            kt = kt.replace(old_init, new_init, 1)
+            print("[write-hook] patched: vol_detector not registered")
+        elif "disabled by patch" in kt:
+            print("[write-hook] skip: vol_detector already disabled")
+        else:
+            print("[write-hook] WARN: vol_detector_init shape changed, skipped")
+
+        # 7b) ksu_is_safe_mode() 恒定 false（带缓存）
         old_sm = """    static bool already_checked = false;
     if (already_checked)
         return true;
@@ -245,7 +276,7 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
     pr_info("volume keys pressed max times, safe mode detected!\\n");
     already_checked = true;
     return true;"""
-        new_sm = """    static bool already_checked = false;
+        cur_sm = """    static bool already_checked = false;
     static bool checked_result = false;
     if (already_checked)
         return checked_result;
@@ -260,14 +291,27 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
         pr_info("volume keys pressed max times, safe mode detected!\\n");
 
     return checked_result;"""
+        new_sm = """    /* patched: 安全模式恒定 false, 不依赖音量键 */
+    static bool already_checked = false;
+    if (already_checked)
+        return false;
+
+    // stop hook first!
+    stop_input_hook();
+    already_checked = true;
+    return false;"""
         if old_sm in kt:
             kt = kt.replace(old_sm, new_sm, 1)
-            write(ks, kt)
-            print("[write-hook] patched: ksu_is_safe_mode result caching")
-        elif "checked_result" in kt:
-            print("[write-hook] skip: safe_mode already patched")
+            print("[write-hook] patched: ksu_is_safe_mode always false")
+        elif cur_sm in kt:
+            kt = kt.replace(cur_sm, new_sm, 1)
+            print("[write-hook] patched: ksu_is_safe_mode always false (from cache fix)")
+        elif "安全模式恒定 false" in kt:
+            print("[write-hook] skip: ksu_is_safe_mode already forced false")
         else:
             print("[write-hook] WARN: ksu_is_safe_mode shape changed, skipped")
+
+        write(ks, kt)
 
     print("[write-hook] done")
 
