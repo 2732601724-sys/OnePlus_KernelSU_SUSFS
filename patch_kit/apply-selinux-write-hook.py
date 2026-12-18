@@ -225,6 +225,50 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
         write(km, s)
         print("[write-hook] patched: unity build include for patch_memory.c")
 
+
+    # 7) 修 SukiSU builtin 的 ksu_is_safe_mode() 缓存 bug：
+    #    原来 already_checked 之后直接 return true，导致开机一段时间后
+    #    管理器一刷新状态就永久变成「安全模式」。
+    ks = kdir / "runtime/ksud.c"
+    if ks.is_file():
+        kt = read(ks)
+        old_sm = """    static bool already_checked = false;
+    if (already_checked)
+        return true;
+
+    // stop hook first!
+    stop_input_hook();
+
+    if (!safe_mode_flag)
+        return false;
+
+    pr_info("volume keys pressed max times, safe mode detected!\\n");
+    already_checked = true;
+    return true;"""
+        new_sm = """    static bool already_checked = false;
+    static bool checked_result = false;
+    if (already_checked)
+        return checked_result;
+
+    // stop hook first!
+    stop_input_hook();
+
+    checked_result = safe_mode_flag;
+    already_checked = true;
+
+    if (checked_result)
+        pr_info("volume keys pressed max times, safe mode detected!\\n");
+
+    return checked_result;"""
+        if old_sm in kt:
+            kt = kt.replace(old_sm, new_sm, 1)
+            write(ks, kt)
+            print("[write-hook] patched: ksu_is_safe_mode result caching")
+        elif "checked_result" in kt:
+            print("[write-hook] skip: safe_mode already patched")
+        else:
+            print("[write-hook] WARN: ksu_is_safe_mode shape changed, skipped")
+
     print("[write-hook] done")
 
 
