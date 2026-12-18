@@ -47,6 +47,34 @@ def main():
     t = read(f)
 
     # 2) includes
+    # 1b) 辅助函数：字符串判据
+    HELPER = """/*
+ * 判定上下文串是不是 KSU 注入出来的 su / ksu 类型。
+ * 原厂策略没有这些类型，应用身份查它们必须拿到 -EINVAL。
+ * 刻意不依赖备份策略内容 —— 备份可能是注入后的快照。
+ */
+static bool ksu_ctx_is_su(const char *s, size_t len)
+{
+    if (!s || !len)
+        return false;
+    if (len >= 6 && !strncmp(s, "u:r:su", 6))
+        return true;
+    if (len >= 7 && !strncmp(s, "u:r:ksu", 7))
+        return true;
+    if (len >= 13 && !strncmp(s, "u:object_r:su", 13))
+        return true;
+    if (len >= 14 && !strncmp(s, "u:object_r:ksu", 14))
+        return true;
+    return false;
+}
+
+"""
+    if "static bool ksu_ctx_is_su" not in t:
+        sigw = "ssize_t my_write_context(struct file *file, char *buf, size_t size)\n{\n"
+        must(sigw in t, "my_write_context signature missing")
+        t = t.replace(sigw, HELPER + sigw, 1)
+        print("[write-hook] patched: ksu_ctx_is_su helper")
+
     if '#include "hook/patch_memory.h"' not in t:
         t = t.replace('#include "selinux_hide.h"',
                       '#include "selinux_hide.h"\n#include "hook/patch_memory.h"\n#include "infra/symbol_resolver.h"', 1)
@@ -71,15 +99,31 @@ static bool ksu_selinux_hide_keep_backup __read_mostly = false;
     # 4) 保险：feature 关掉或备份策略被释放时，直接走原生实现
     for fn, orig in (("my_write_context", "orig_context_write"), ("my_write_access", "orig_access_write")):
         sig = f"ssize_t {fn}(struct file *file, char *buf, size_t size)\n{{\n"
+        extra = ""
+        if fn == "my_write_context":
+            extra = ('    if (ksu_ctx_is_su(buf, size))\n'
+                     '        return -EINVAL;\n')
+            print("[write-hook] patched: my_write_context su-string reject")
         if sig in t and f"if (!{orig})" not in t:
             t = t.replace(
                 sig,
                 sig + f"    if (!ksu_selinux_hide_enabled || !backup_sepolicy || !{orig})\n"
                       f"        return {orig}(file, buf, size);\n"
                       f"    if (likely(current_uid().val < 10000))\n"
-                      f"        return {orig}(file, buf, size);\n",
+                      f"        return {orig}(file, buf, size);\n"
+                      + extra,
                 1)
             print(f"[write-hook] patched: {fn} guard")
+
+    # 4b) write_access: sscanf 之后按字符串判掉 su / ksu
+    old_acc = ('    length = -EINVAL;\n'
+               '    if (sscanf(buf, "%s %s %hu", scon, tcon, &tclass) != 3)\n'
+               '        goto out;\n')
+    if old_acc in t and "ksu_ctx_is_su(scon" not in t:
+        t = t.replace(old_acc,
+                      old_acc + '\n    if (ksu_ctx_is_su(scon, strlen(scon)) || ksu_ctx_is_su(tcon, strlen(tcon)))\n'
+                      '        goto out;\n', 1)
+        print("[write-hook] patched: my_write_access su-string reject")
 
     # 5) enable() 里真正安装钩子
     old = """    if (!backup_sepolicy) {
