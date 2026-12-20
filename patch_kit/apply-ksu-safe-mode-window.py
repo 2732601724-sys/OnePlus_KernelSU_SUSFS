@@ -36,16 +36,12 @@ def must(c, m):
         sys.exit(1)
 
 
-def main():
-    root = pathlib.Path(sys.argv[1]).resolve()
-    kdir = root if (root / "runtime/ksud.c").is_file() else root / "kernel"
-    ks = kdir / "runtime/ksud.c"
-    must(ks.is_file(), f"{ks} missing")
+def patch_file(ks, kdir):
+    """单个文件打补丁；已打过返回 False。"""
     t = read(ks)
 
     if MARK in t:
-        print("[safe-mode] skip: already patched")
-        return
+        return False
 
     # 1) ktime 头
     ki = kdir / "kernel_includes.h"
@@ -92,12 +88,43 @@ def main():
         "        pr_info(\"safe mode active (volume key pressed during boot)\\n\");\n"
         "    }\n\n"
         "    return safe_mode_flag;\n}")
+    # builtin 叫 stop_input_hook()，builtin-new 的 integration 文件叫
+    # ksu_stop_input_hook_runtime()，按本文件里真实存在的符号选。
+    stop_sym = ("ksu_stop_input_hook_runtime()"
+                if "ksu_stop_input_hook_runtime" in t else "stop_input_hook()")
+    body = body.replace("stop_input_hook();", stop_sym + ";")
+
+    # 定义在文件后面，先补个前置声明，否则 -Werror=implicit-function-declaration 直接编挂。
+    _name = stop_sym.split("(")[0]
+    _anchor = t.index("static bool safe_mode_flag")
+    if t.rfind("static void " + _name, 0, _anchor) == -1:
+        t = t[:_anchor] + "static void %s(void);\n\n" % _name + t[_anchor:]
+        print("[safe-mode] patched: %s forward decl" % _name)
     t2, n = pat.subn(lambda m: m.group(1) + body, t, count=1)
     must(n == 1, "ksu_is_safe_mode shape changed")
     t = t2
     print("[safe-mode] patched: ksu_is_safe_mode live read")
 
     write(ks, t)
+    return True
+
+
+def main():
+    root = pathlib.Path(sys.argv[1]).resolve()
+    kdir = root if (root / "runtime").is_dir() else root / "kernel"
+    # builtin 编 runtime/ksud.c；builtin-new 的 unity build 只 include
+    # runtime/ksud_integration.c，ksud.c 是死文件。两个都打，谁被编谁生效。
+    targets = [kdir / "runtime/ksud_integration.c", kdir / "runtime/ksud.c"]
+    hit = 0
+    for ks in targets:
+        if not ks.is_file():
+            continue
+        if not patch_file(ks, kdir):
+            print(f"[safe-mode] {ks.name}: already patched")
+            hit += 1
+            continue
+        hit += 1
+    must(hit > 0, f"no ksud file under {kdir}/runtime")
     print("[safe-mode] done")
 
 
