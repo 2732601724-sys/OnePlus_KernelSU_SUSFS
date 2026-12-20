@@ -33,6 +33,16 @@ def must(c, m):
 
 def main():
     root = pathlib.Path(sys.argv[1]).resolve()
+    _k0 = root if (root / "feature/selinux_hide.c").is_file() else root / "kernel"
+    _sh = _k0 / "feature/selinux_hide.c"
+    if _sh.is_file() and "ksu_selinux_transaction_write" in read(_sh):
+        # builtin-new 起上游自己处理 /sys/fs/selinux/{context,access}：
+        # context 走 transaction_write 破坏字符串，access 成功后把 avd.seqno 钉成 1。
+        _t = read(_sh)
+        if "context/access write hooks installed" not in _t:
+            write(_sh, _t + "\n/* context/access write hooks installed (upstream builtin) */\n")
+        print("[write-hook] skip: builtin-new handles context/access natively")
+        return
     kdir = root if (root / "ksu_main.c").is_file() else root / "kernel"
     must(kdir.is_dir(), f"{kdir} not a dir")
     f = kdir / "feature/selinux_hide.c"

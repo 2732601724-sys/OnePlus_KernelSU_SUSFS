@@ -1080,6 +1080,20 @@ runs:
         echo "✅ selinuxfs context/access 写入已改为走原生策略"
         echo "::endgroup::"
 
+    - name: Patch volume-key safe mode window
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Patch volume-key safe mode window"
+        for d in "$KERNEL_PLATFORM_FOLDER/KernelSU/kernel" "$KERNEL_PLATFORM_FOLDER/KernelSU-Next/kernel"; do
+          [ -d "$d" ] || continue
+          echo "Patching $d"
+          python3 "$GITHUB_WORKSPACE/patch_kit/apply-ksu-safe-mode-window.py" "$d"
+          grep -rq 'KSU_SAFE_MODE_WINDOW_SEC' "$d" --include=*.c
+        done
+        echo "✅ 音量键安全模式只在开机头 5 秒生效"
+        echo "::endgroup::"
+
     - name: Apply SUSFS Patches
       shell: bash
       if: ${{ env.OP_SUSFS == 'true' }}
