@@ -223,8 +223,10 @@ jobs:
             KSU_REPO_OWNER="KernelSU-Next"
             KSU_REPO_NAME="KernelSU-Next"
           else
-            KSU_REPO_OWNER="tiann"
-            KSU_REPO_NAME="KernelSU"
+            # 实际编译用的是 SukiSU-Nova（老名 SukiSU-Ultra，会 301 到 Nova），
+            # 校验也必须打在对的仓库上，否则 builtin-new 这类分支永远解析不到。
+            KSU_REPO_OWNER="SukiSU-Nova"
+            KSU_REPO_NAME="SukiSU-Nova"
           fi
           
           HEAD_REF="refs/heads/${ksu_ref}"

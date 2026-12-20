@@ -996,13 +996,13 @@ runs:
         else
           curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s "$KSU_INPUT"
         fi
-        # 切到 builtin 分支：它自带 SUSFS 内核侧集成（kernel/Kconfig 有 config KSU_SUSFS、
-        # kernel/ksu_main.c 调 susfs_init()），main 分支没有；在 main 上套
-        # 10_enable_susfs_for_ksu.patch 会把整棵树改烂（实测删掉 1600+ 行）。
+        # 切到 builtin-new 分支：builtin 的后续版本，仍是老目录布局（kernel/runtime/ksud.c），
+        # 自带 SUSFS 内核侧集成，且 avc_spoof / selinux context+access 隐藏已进上游；
+        # main 已重构、没有 runtime/ksud.c，套旧补丁会把树改烂。
         if [ -d KernelSU/.git ]; then
-          git -C KernelSU fetch --no-tags origin builtin
+          git -C KernelSU fetch --no-tags origin builtin-new
           git -C KernelSU checkout -q --detach FETCH_HEAD
-          echo "KSU source switched to builtin: $(git -C KernelSU rev-parse --short HEAD)"
+          echo "KSU source switched to builtin-new: $(git -C KernelSU rev-parse --short HEAD)"
         fi
         git submodule update --init --recursive || echo "submodule init skipped"
         cd KernelSU/kernel
