@@ -1113,6 +1113,20 @@ runs:
         echo "✅ context/access 写语义对齐原生 (EINVAL + 透传 seqno)"
         echo "::endgroup::"
 
+    - name: Patch ksu stock seqno
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Patch ksu stock seqno"
+        for d in "$KERNEL_PLATFORM_FOLDER/KernelSU/kernel" "$KERNEL_PLATFORM_FOLDER/KernelSU-Next/kernel"; do
+          [ -d "$d" ] || continue
+          echo "Patching $d"
+          python3 "$GITHUB_WORKSPACE/patch_kit/apply-ksu-stock-seqno.py" "$d"
+          grep -rq 'ksu stock seqno' "$d" --include=*.c
+        done
+        echo "✅ latest_granting 钉回 1（avd.seqno 与原生一致）"
+        echo "::endgroup::"
+
     - name: Patch volume-key safe mode window
       shell: bash
       run: |
