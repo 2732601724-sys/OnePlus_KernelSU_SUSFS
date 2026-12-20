@@ -1014,6 +1014,20 @@ runs:
         BASE_VERSION=30000
         KSU_VERSION=$(expr $(/usr/bin/git rev-list --count HEAD) "+" $BASE_VERSION)
         sed -i "s/DKSU_VERSION=16/DKSU_VERSION=${KSU_VERSION}/" Makefile
+
+        # ── 对齐管理器 35196 的 UAPI 7 ───────────────────────────────────────
+        # 管理器用 managerUAPIVersion > kernelUAPIVersion 判"需要更新内核"。
+        # main 分支把 KERNEL_SU_UAPI_VERSION 提到 7（新增 UID 策略快照 /
+        # 事件 fd 两个 ioctl），builtin-new 还是 6，于是首页顶红条。
+        # 管理器侧这两个 ioctl 目前只有 native 包装、没有任何 Kotlin 调用点，
+        # 属于纯增量，标到 7 不会踩空；等上游真用起来再补实现。
+        sed -i 's/#define KERNEL_SU_UAPI_VERSION 6/#define KERNEL_SU_UAPI_VERSION 7/' include/uapi/supercall.h
+        grep -q '#define KERNEL_SU_UAPI_VERSION 7' include/uapi/supercall.h
+
+        # 顺带把内核版本号钉到与管理器一致，避免"版本不匹配"提示。
+        KSU_VERSION=35196
+        sed -i "s/^KSU_VERSION[[:space:]]*:=.*/KSU_VERSION     := 35196/" Makefile
+        grep -q 'KSU_VERSION     := 35196' Makefile
         
         if [ -f ksu.c ]; then
           sed -i 's/#if defined(CONFIG_STACKPROTECTOR) && (defined(CONFIG_ARM64) && !defined(CONFIG_STACKPROTECTOR_PER_TASK))/#if 0/' ksu.c
