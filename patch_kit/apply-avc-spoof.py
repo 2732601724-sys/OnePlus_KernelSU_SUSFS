@@ -39,21 +39,27 @@ def insert_after(text, anchor, payload, what):
     return text[:idx] + payload + text[idx:]
 
 
-def _already_builtin(kdir: pathlib.Path) -> bool:
-    """builtin-new 起 avc_spoof 与 selinux_mask 已在上游内核代码里，无需移植。"""
-    if not (kdir / "feature/avc_spoof.c").is_file():
-        return False
-    u = kdir / "include/uapi/feature.h"
-    try:
-        return "KSU_FEATURE_AVC_SPOOF" in read(u)
-    except OSError:
-        return False
+def _already_builtin(root: pathlib.Path) -> bool:
+    """builtin-new 起 avc_spoof 与 selinux_mask 已在上游内核代码里，无需移植。
+
+    root 可能是仓库根、也可能是 <repo>/kernel，两种都要认。
+    """
+    for kdir in (root, root / "kernel"):
+        if not (kdir / "feature/avc_spoof.c").is_file():
+            continue
+        for u in (kdir / "include/uapi/feature.h", kdir / "uapi/feature.h"):
+            try:
+                if "KSU_FEATURE_AVC_SPOOF" in read(u):
+                    return True
+            except OSError:
+                pass
+    return False
 
 
 def main() -> None:
     root = pathlib.Path(sys.argv[1]).resolve()
     kdir = root if (root / "ksu_main.c").is_file() else root / "kernel"
-    if _already_builtin(kdir):
+    if _already_builtin(root):
         print("[avc-spoof] skip: avc_spoof already in upstream tree")
         return
     must(kdir.is_dir(), f"{kdir} is not a directory")
