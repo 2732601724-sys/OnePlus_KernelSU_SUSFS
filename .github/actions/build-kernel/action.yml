@@ -989,20 +989,25 @@ runs:
         git config --global user.email "ci@local"
         git config --global user.name "CI"
         git config --global url."https://github.com/SukiSU-Ultra/SukiSU-Ultra.git".insteadOf "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
-        echo "Git URL rewrite: zako -> github.com/SukiSU-Ultra/SukiSU-Ultra"
+        # setup.sh 里写死的 20003 那个自建镜像没有 builtin-new，直接改写到 GitHub。
+        git config --global url."https://github.com/SukiSU-Nova/SukiSU-Nova.git".insteadOf "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU"
+        echo "Git URL rewrite: zako/nya -> github.com/SukiSU-Nova/SukiSU-Nova"
         KSU_INPUT="${{ inputs.ksu_branch_or_hash }}"
         if [ -z "$KSU_INPUT" ]; then
-          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -
+          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash -
         else
-          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s "$KSU_INPUT"
+          curl --fail --location --proto '=https' -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash -s "$KSU_INPUT"
         fi
         # 切到 builtin-new 分支：builtin 的后续版本，仍是老目录布局（kernel/runtime/ksud.c），
         # 自带 SUSFS 内核侧集成，且 avc_spoof / selinux context+access 隐藏已进上游；
         # main 已重构、没有 runtime/ksud.c，套旧补丁会把树改烂。
         if [ -d KernelSU/.git ]; then
-          git -C KernelSU fetch --no-tags origin builtin-new
-          git -C KernelSU checkout -q --detach FETCH_HEAD
-          echo "KSU source switched to builtin-new: $(git -C KernelSU rev-parse --short HEAD)"
+          if git -C KernelSU fetch --no-tags origin builtin-new; then
+            git -C KernelSU checkout -q --detach FETCH_HEAD
+            echo "KSU source switched to builtin-new: $(git -C KernelSU rev-parse --short HEAD)"
+          else
+            echo "::warning::origin has no builtin-new, keeping resolved checkout $(git -C KernelSU rev-parse --short HEAD)"
+          fi
         fi
         git submodule update --init --recursive || echo "submodule init skipped"
         cd KernelSU/kernel
